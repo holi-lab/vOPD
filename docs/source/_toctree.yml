@@ -131,5 +131,7 @@
     title: SDPO
   - local: tpo_trainer
     title: TPO
+  - local: vopd_trainer
+    title: vOPD
   title: Experimental
   isExpanded: false

@@ -1666,6 +1666,27 @@ training_args = GKDConfig(
 )
 ```
 
+### KL for a KL: On-Policy Distillation with Control Variate Baseline
+
+**📜 Paper**: https://huggingface.co/papers/2605.07865
+
+Introduces vOPD, which subtracts a detached, per-token negative reverse-KL baseline from the sampled-token distillation reward. The baseline uses the full vocabulary or a renormalized student top-k support, while sampled-token log probabilities use the full distribution. Used in TRL via [`experimental.vopd.VOPDTrainer`]. See [vOPD training](vopd_trainer) for usage and sampling requirements.
+
+```python
+from trl.experimental.vopd import VOPDConfig
+
+training_args = VOPDConfig(
+    vopd_top_k=100,
+    temperature=1.0,
+    top_p=1.0,
+    max_completion_length=2048,
+    learning_rate=1e-5,
+    num_train_epochs=1,
+)
+```
+
+The paper uses LoRA with rank 64 and alpha 128, and a global batch size of 64. Pass a corresponding `peft_config` to the trainer and set the per-device batch size and gradient accumulation for the available hardware.
+
 ### MOPD: Multi-Teacher On-Policy Distillation for Capability Integration in LLM Post-Training
 
 **📜 Paper**: https://huggingface.co/papers/2606.30406
