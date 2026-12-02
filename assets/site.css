@@ -185,3 +185,7 @@ h1 { margin-bottom: 10px; }
 .authors { display: block; max-width: 46rem; margin: 0 auto 4px; }
 .author-notes { margin-bottom: 22px; }
 @media (max-width: 600px) { .authors { display: block; font-size: 16px; } .paper-subtitle { font-size: 18px; } }
+/* Subtitle one step below the title; venue line */
+.paper-subtitle { max-width: 820px; font-size: clamp(1.35rem, 3vw, 2rem); font-weight: 600; line-height: 1.25; margin-bottom: 24px; }
+.venue-line { margin: 0 0 22px; font-size: 19px; font-weight: 700; }
+@media (max-width: 600px) { .paper-subtitle { font-size: 22px; } .venue-line { font-size: 17px; } }
