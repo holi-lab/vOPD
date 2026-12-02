@@ -179,3 +179,9 @@ main > section:not(.hero), .tldr {
 .chart-details .data-table td { text-align: right; }
 .bar-chart .bar-label { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .bar-chart .bar-label.ours { fill: var(--text); font-weight: 600; }
+/* Title + subtitle, as on the POISE page */
+h1 { margin-bottom: 10px; }
+.paper-subtitle { max-width: 760px; margin: 0 auto 22px; font-size: 21px; font-weight: 500; line-height: 1.4; text-wrap: balance; }
+.authors { display: block; max-width: 46rem; margin: 0 auto 4px; }
+.author-notes { margin-bottom: 22px; }
+@media (max-width: 600px) { .authors { display: block; font-size: 16px; } .paper-subtitle { font-size: 18px; } }

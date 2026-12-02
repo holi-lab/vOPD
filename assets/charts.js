@@ -9,7 +9,6 @@
     vopdFull: { label: 'vOPD full-V', html: 'vOPD<sub>full-V</sub>', color: '#257de0', ours: true },
   };
   const ALL = ['student', 'opd', 'opdTopk', 'opdFull', 'vopdTopk', 'vopdFull'];
-  const MATH_GROUPS = ['MATH500', 'Minerva', 'AMC23', 'AIME24/25', 'Avg.'];
 
   const MATH = [
     { tab: 'Qwen3-1.7B', pair: 'Qwen3-1.7B → Qwen3-1.7B-Base', data: {
@@ -33,13 +32,6 @@
     { tab: '14B → 0.6B', pair: 'Qwen3-14B → Qwen3-0.6B-Base (severe capability gap)', data: {
       student: [30.9, 5.6, 12.3, 0.4, 12.3], opd: [28.3, 8.8, 9.3, 0.1, 11.6], vopdFull: [35.7, 9.8, 9.7, 0.2, 13.8] } },
   ];
-
-  const SCIENCE = { groups: ['SciKnowEval', 'GPQA-Diamond', 'IFEval'], data: {
-    student: [26.1, 20.4, 19.8], opd: [29.3, 24.7, 30.6], opdTopk: [29.7, 24.1, 34.0],
-    opdFull: [35.1, 28.7, 37.7], vopdTopk: [33.2, 28.6, 34.8], vopdFull: [34.7, 28.4, 36.4] } };
-
-  const STABILITY = { groups: ['Step 0', 'Step 25', 'Step 50', 'Step 75', 'Step 100'], data: {
-    opd: [51.1, 75.2, 69.4, 36.4, 25.8], vopdFull: [51.1, 76.3, 78.9, 78.6, 78.8] } };
 
   const NS = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs = {}, parent) => {
@@ -68,17 +60,6 @@
       wrap.appendChild(item);
     }
     return wrap;
-  }
-
-  function table(caption, groups, keys, data) {
-    const best = groups.map((_, i) => Math.max(...keys.map(k => data[k][i])));
-    let h = `<div class="table-scroll" tabindex="0" role="region" aria-label="${caption}"><table class="data-table chart-table"><caption>${caption}</caption><thead><tr><th scope="col">Method</th>`;
-    h += groups.map(g => `<th scope="col">${g}</th>`).join('') + '</tr></thead><tbody>';
-    for (const k of keys) {
-      h += `<tr${METHODS[k].ours ? ' class="ours"' : ''}><th scope="row">${METHODS[k].html}</th>`;
-      h += data[k].map((v, i) => `<td${v === best[i] ? ' class="emphasis"' : ''}>${fmt(v)}</td>`).join('') + '</tr>';
-    }
-    return h + '</tbody></table></div>';
   }
 
   function chart(host, { groups, keys, data, yLabel, ariaLabel, labels = [] }) {
@@ -138,16 +119,13 @@
     const host = document.createElement('div'); host.className = 'chart-host';
     host.innerHTML = '<div class="chart-scroll"></div><div class="chart-tip" hidden></div>';
     root.appendChild(host);
-    const details = document.createElement('details'); details.className = 'result-details chart-details';
-    root.appendChild(details);
 
     const render = i => {
       const s = opts.sets[i];
       const keys = (opts.keys || ALL).filter(k => s.data[k]);
       caption.textContent = s.title;
       leg.replaceChildren(legend(keys));
-      chart(host, { groups: opts.groups, keys, data: s.data, yLabel: opts.yLabel, labels: opts.labels, ariaLabel: `${s.title}. Grouped bar chart; the same numbers are in the table below.` });
-      details.innerHTML = `<summary>View as table</summary>${table(s.title + ' (%)', opts.groups, keys, s.data)}`;
+      chart(host, { groups: opts.groups, keys, data: s.data, yLabel: opts.yLabel, labels: opts.labels, ariaLabel: `${s.title}. Grouped bar chart of average accuracy by method.` });
       if (tabs) [...tabs.children].forEach((b, j) => b.setAttribute('aria-pressed', j === i));
     };
     if (tabs) opts.sets.forEach((s, i) => {
@@ -161,12 +139,4 @@
   mount('chart-main', { groups: MATH.slice(0, 3).map(s => s.tab), yLabel: 'Math average (%)',
     keys: ['opd', 'opdTopk', 'opdFull', 'vopdTopk', 'vopdFull'], labels: ['opd', 'vopdFull'],
     sets: [{ title: 'Math reasoning: average accuracy', data: avgOf() }] });
-  mount('chart-math', { groups: MATH_GROUPS, yLabel: 'Avg. accuracy (%)', tabs: true,
-    sets: MATH.map(s => ({ tab: s.tab, title: s.pair, data: s.data })) });
-  mount('chart-science', { groups: SCIENCE.groups, yLabel: 'avg@8 (%)',
-    sets: [{ title: 'Science and instruction following, Qwen3-1.7B → Qwen3-1.7B-Base', data: SCIENCE.data }] });
-  mount('chart-stability', { groups: STABILITY.groups, yLabel: 'MATH500 avg@8 (%)', labels: ['opd', 'vopdFull'],
-    sets: [{ title: 'MATH500 over training, Qwen3-4B → Qwen3-4B-Base', data: STABILITY.data }] });
-  mount('chart-length', { groups: ['512 tokens', '1024 tokens', '2048 tokens (default)'], yLabel: 'Math average (%)', labels: ['opd', 'vopdFull'],
-    sets: [{ title: 'Math average by maximum response length, Qwen3-1.7B → Qwen3-1.7B-Base', data: { opd: [27.1, 28.2, 29.8], vopdFull: [31.3, 31.5, 33.1] } }] });
 })();
