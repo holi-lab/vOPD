@@ -1,135 +1,277 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KL for a KL: On-Policy Distillation with Control Variate Baseline</title>
-  <meta name="description" content="vOPD — On-Policy Distillation stabilized with a control-variate baseline: the closed-form per-token negative reverse-KL value function reduces gradient variance without bias.">
-  <link rel="icon" type="image/x-icon" href="mj-tab-20260925.ico" sizes="16x16 32x32 48x48 64x64">
-  <link rel="icon" type="image/png" href="mj-tab-20260925.png" sizes="32x32">
-  <link rel="apple-touch-icon" href="mj-touch-20260925.png" sizes="180x180">
+  <meta name="description" content="vOPD stabilizes on-policy distillation by subtracting a closed-form value baseline, the per-token negative reverse KL, keeping the gradient unbiased with no extra backward pass.">
+  <meta name="author" content="Minjae Oh, Sangjun Song, Gyubin Choi, Yunho Choi, Yohan Jo">
+  <link rel="canonical" href="https://holi-lab.github.io/vOPD/">
+  <link rel="icon" href="assets/mj-tab-20260925.ico" sizes="any">
+  <link rel="icon" href="assets/mj-tab-20260925.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="assets/mj-touch-20260925.png" sizes="180x180">
+  <meta name="citation_title" content="KL for a KL: On-Policy Distillation with Control Variate Baseline">
+  <meta name="citation_author" content="Minjae Oh">
+  <meta name="citation_author" content="Sangjun Song">
+  <meta name="citation_author" content="Gyubin Choi">
+  <meta name="citation_author" content="Yunho Choi">
+  <meta name="citation_author" content="Yohan Jo">
+  <meta name="citation_arxiv_id" content="2605.07865">
+  <meta name="citation_pdf_url" content="https://arxiv.org/pdf/2605.07865">
+  <meta property="og:title" content="KL for a KL: On-Policy Distillation with Control Variate Baseline">
+  <meta property="og:description" content="The value function of on-policy distillation has a closed form. Subtracting it as a baseline stabilizes OPD with no extra backward pass.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://holi-lab.github.io/vOPD/">
+  <meta property="og:image" content="https://holi-lab.github.io/vOPD/assets/reward.png">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400..600;1,8..60,400..600&amp;family=Urbanist:ital,wght@0,400..700;1,400..700&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
-  <script>
-    window.MathJax = { tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] } };
-  </script>
-  <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&amp;display=swap">
+  <link rel="stylesheet" href="assets/site.css?v=1">
+  <script src="assets/site.js" defer></script>
+  <link rel="stylesheet" href="assets/page-toc.css?v=1">
+  <script src="assets/page-toc.js?v=1" defer></script>
+  <script>window.MathJax = { tex: { inlineMath: [['\\(', '\\)']] }, chtml: { scale: 0.95 } };</script>
+  <script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js"></script>
 </head>
 <body>
-<main>
-
-  <header>
-    <h1>KL for a KL: On-Policy Distillation with a Control Variate Baseline</h1>
-
-    <p class="authors">
-      <span class="me">Minjae Oh</span>,
-      Sangjun Song,
-      Gyubin Choi,
-      Yunho Choi,
-      Yohan Jo
-    </p>
-    <p class="affil">Human-Oriented Language Intelligence (HOLI) Lab &middot; Seoul National University</p>
-
-    <nav class="links">
-      <a href="https://arxiv.org/abs/2605.07865">arXiv</a>
-      <span class="sep" aria-hidden="true">&middot;</span>
-      <a href="https://github.com/holi-lab/vOPD">Code</a>
-      <span class="sep" aria-hidden="true">&middot;</span>
-      <a href="#bibtex">BibTeX</a>
-    </nav>
+  <a class="skip-link" href="#overview">Skip to content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">On-Policy Distillation with vOPD</a>
+      <details class="page-toc" open>
+        <summary>Contents <span class="toc-current" aria-hidden="true"></span></summary>
+        <nav aria-label="Table of contents">
+          <p class="toc-title">Contents</p>
+          <a href="#top">Overview</a>
+          <a href="#overview">Why OPD is unstable</a>
+          <a href="#method">The closed-form baseline</a>
+          <a href="#results">Results</a>
+          <a href="#analysis">Why it works</a>
+          <a href="#cost">Cost and the choice of <i>k</i></a>
+          <a href="#bibtex">BibTeX</a>
+        </nav>
+      </details>
+    </div>
   </header>
 
-  <section id="tldr">
-    <div class="callout">
-      <strong>TL;DR.</strong> On-policy distillation (OPD) is really a policy-gradient problem, and its
-      single-sample estimator is high-variance. <strong>vOPD</strong> subtracts a control-variate baseline
-      that happens to have a <em>closed form</em> &mdash; the per-token negative reverse-KL between student and
-      teacher &mdash; already available from the forward pass. It keeps the estimator unbiased and lightweight,
-      cuts gradient variance by 1&ndash;2 orders of magnitude, and matches full-vocabulary OPD at a fraction of the cost.
-    </div>
-  </section>
+  <main id="top">
+    <section class="hero" aria-labelledby="paper-title">
+      <div class="hero-inner">
+        <h1 id="paper-title">KL for a KL:<br class="title-break"> On-Policy Distillation with Control Variate Baseline</h1>
+        <p class="authors"><span>Minjae Oh</span><span>Sangjun Song</span><span>Gyubin Choi</span><span>Yunho Choi</span><span>Yohan Jo<sup>†</sup></span></p>
+        <p class="affiliation">Human-Oriented Language Intelligence (HOLI) Lab, Seoul National University</p>
+        <p class="author-notes"><span><sup>†</sup> Corresponding author</span></p>
+        <div class="links">
+          <a class="button" href="https://arxiv.org/pdf/2605.07865" target="_blank" rel="noopener">Paper</a>
+          <a class="button" href="https://arxiv.org/abs/2605.07865" target="_blank" rel="noopener">arXiv</a>
+          <a class="button" href="https://github.com/holi-lab/vOPD" target="_blank" rel="noopener">GitHub</a>
+          <a class="button secondary" href="#bibtex">BibTeX</a>
+        </div>
+      </div>
+      <div class="tldr" id="tldr">
+        <h2>TL;DR</h2>
+        <p>On-policy distillation (OPD) is policy-gradient RL with a per-token reward, and its single-sample estimator has high variance. We show that <strong>the value function of OPD has a closed form: the per-token negative reverse KL</strong> between student and teacher, already available from the forward pass. Subtracting it as a detached baseline gives <strong>vOPD</strong>, which keeps the gradient unbiased, needs no critic or extra backward pass, and matches full-vocabulary OPD at up to 57.7% lower time per step.</p>
+      </div>
+    </section>
 
-  <section id="abstract">
-    <h2>Abstract</h2>
-    <p>
-      On-Policy Distillation (OPD) has become a dominant post-training paradigm for reasoning with large
-      language models, training a student on its own rollouts against a teacher's dense token-level signal.
-      Yet OPD remains unstable: its single-sample Monte-Carlo estimator has high gradient variance,
-      especially at high-mismatch tokens where student and teacher disagree sharply. We recast OPD as
-      policy-gradient reinforcement learning and stabilize it with a classical tool &mdash; a control-variate
-      baseline. We show the OPD value function admits a closed form as the per-token <em>negative reverse
-      KL divergence</em> between student and teacher, computable directly from the already-available forward
-      pass with no extra critic or inference. The resulting method, <strong>vOPD</strong>, subtracts this
-      value as a detached baseline: the gradient stays unbiased while its variance drops sharply. A top-\(k\)
-      approximation of the baseline lowers cost further without hurting quality. Across math and science
-      reasoning benchmarks, vOPD consistently outperforms vanilla OPD and matches the most expensive
-      full-vocabulary baseline at substantially lower wall-clock cost.
-    </p>
-  </section>
+    <section id="overview" aria-labelledby="overview-title">
+      <h2 id="overview-title">Why is OPD unstable?</h2>
+      <p>OPD trains a student \(\pi_\theta\) to match a teacher \(\pi_T\) by minimizing the reverse KL on the student’s own samples. It is now a standard step in industrial post-training (Qwen3, GLM-5, Nemotron-Cascade 2, DeepSeek-V4). In practice it is optimized as policy-gradient RL with the per-token reward</p>
+      <div class="math-block">\[ r_t(c_t, y_t) = \log \pi_T(y_t \mid c_t) - \log \pi_\theta(y_t \mid c_t), \]</div>
+      <p>where \(c_t\) is the context before the sampled token \(y_t\). Each update uses <strong>a single sampled token per position</strong>, so the gradient is noisy. The noise is worst at <strong>high-mismatch tokens</strong>, where the student is confident but the teacher is not. These tokens produce large negative rewards that dominate the gradient.</p>
+      <h3>Existing fixes</h3>
+      <p><strong>OPD<sub>full-V</sub></strong> computes the per-token KL over the full vocabulary. It removes sampling variance but backpropagates through about 150k entries per position. <strong>OPD<sub>top-<i>k</i></sub></strong> restricts the KL to the student’s top-<i>k</i> tokens. It is cheaper but changes the objective, so the gradient is biased, and it gives only marginal gains.</p>
+    </section>
 
-  <section id="method">
-    <h2>Method</h2>
-    <p>
-      Vanilla OPD minimizes the token-level reverse KL to the teacher with a single sampled continuation,
-      giving the policy-gradient estimator
-    </p>
-    <p>
-      \[ \nabla_\theta J_{\text{OPD}} = \mathbb{E}\!\left[\sum_t \big(\log \pi_T(y_t\mid c_t) - \log \pi_\theta(y_t\mid c_t)\big)\, \nabla_\theta \log \pi_\theta(y_t\mid c_t)\right]. \]
-    </p>
-    <p>
-      The bracketed per-token reward is heavy-tailed at high-mismatch tokens, which is the source of the
-      instability. Reading OPD as RL, the <em>value</em> of a context is the expected reward under the
-      student &mdash; and it collapses to a closed form:
-    </p>
-    <p>
-      \[ V^{\pi_\theta}(c_t) = -\,D_{\mathrm{KL}}\!\big(\pi_\theta(\cdot\mid c_t)\,\|\,\pi_T(\cdot\mid c_t)\big). \]
-    </p>
-    <p>
-      Subtracting it as a detached control-variate baseline turns the reward into an advantage and yields
-      <strong>vOPD</strong>:
-    </p>
-    <p>
-      \[ \nabla_\theta J_{\text{vOPD}} = \mathbb{E}\!\left[\sum_t \Big(r_t(c_t,y_t) + D_{\mathrm{KL}}\!\big(\pi_\theta(\cdot\mid c_t)\,\|\,\pi_T(\cdot\mid c_t)\big)\Big)\, \nabla_\theta \log \pi_\theta(y_t\mid c_t)\right]. \]
-    </p>
-    <ul class="points">
-      <li><strong>Unbiased &amp; free.</strong> The baseline is action-independent, so the gradient is unchanged in expectation; it is read off the same forward pass &mdash; no critic, no extra inference.</li>
-      <li><strong>Single-sample &amp; lightweight.</strong> vOPD keeps OPD's one-sample backward pass; the baseline adds only a forward-pass KL evaluation.</li>
-      <li><strong>Top-\(k\) baseline.</strong> Approximating the baseline KL over the student's top-\(k\) tokens (even \(k\!=\!5\)) preserves unbiasedness and nearly all of the gain, cutting cost further.</li>
-    </ul>
-  </section>
+    <section id="method" aria-labelledby="method-title">
+      <h2 id="method-title">A closed-form baseline for OPD</h2>
+      <p>RL reduces variance by subtracting a baseline from the reward, canonically the value function \(V(c_t) = \mathbb{E}_{y_t\sim\pi_\theta}[r_t]\). Usually this requires a learned critic. In OPD, the expectation of the reward under the student is exactly the negative reverse KL at that position:</p>
+      <div class="math-block">\[ V^{\pi_\theta}(c_t) = -\,D_{\mathrm{KL}}\big(\pi_\theta(\cdot \mid c_t)\,\|\,\pi_T(\cdot \mid c_t)\big). \]</div>
+      <p><strong>vOPD</strong> (OPD with a control <em>v</em>ariate baseline) subtracts this value from the reward and uses the result as the advantage:</p>
+      <div class="math-block">\[ \nabla_\theta \mathcal{J}_{\text{vOPD}} = \mathbb{E}\Big[\sum_t \big(r_t + D_{\mathrm{KL}}(\pi_\theta \,\|\, \pi_T)\big)\,\nabla_\theta \log \pi_\theta(y_t \mid c_t)\Big]. \]</div>
+      <ul class="key-points">
+        <li><strong>Unbiased.</strong> The baseline does not depend on the sampled token, so the expected gradient equals that of OPD.</li>
+        <li><strong>Lightweight.</strong> No critic, no extra rollouts, and no extra backward pass. The baseline is a detached scalar from the forward pass.</li>
+        <li><strong>Targeted.</strong> The per-token variance reduction is approximately \(D_{\mathrm{KL}}^2 \cdot \mathbb{E}\|\nabla_\theta \log \pi_\theta\|^2\), so it is largest at the high-mismatch tokens that cause instability.</li>
+      </ul>
+      <h3>Top-<i>k</i> baseline</h3>
+      <p>The baseline KL can be computed on only the student’s top-<i>k</i> tokens. Unlike OPD<sub>top-<i>k</i></sub>, the approximation enters <strong>only the baseline, not the loss</strong>, so the gradient stays unbiased for any <i>k</i>. The loss of variance reduction is quadratic in the relative approximation error: a 10% error still keeps about 99% of the reduction.</p>
+      <div class="table-scroll" role="region" aria-label="Comparison of OPD variants" tabindex="0">
+        <table class="data-table axes-table" data-source="tab:method-axes">
+          <caption>Comparison of OPD variants</caption>
+          <thead><tr><th scope="col">Method</th><th scope="col">Unbiased</th><th scope="col">Variance at \(c_t\)</th><th scope="col">Backward tokens</th><th scope="col">Per-token KL cost</th><th scope="col">Extra compute</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">OPD</th><td>Yes</td><td>High</td><td>1</td><td>—</td><td>None</td></tr>
+            <tr><th scope="row">OPD<sub>full-V</sub></th><td>Yes</td><td>None</td><td>|V|</td><td>O(|V|)</td><td>High</td></tr>
+            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>No</td><td>None</td><td><i>k</i></td><td>O(<i>k</i>)</td><td>Medium</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>Yes</td><td>Low</td><td>1</td><td>O(|V|)</td><td>Low</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>Yes</td><td>Low</td><td>1</td><td>O(<i>k</i>)</td><td>Very low</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">Only vOPD combines an unbiased gradient, reduced variance, and a single-token backward pass.</p>
+    </section>
 
-  <section id="results">
-    <h2>Results</h2>
-    <p>
-      Across student/teacher pairs from the Qwen3 (1.7B, 4B) and Olmo-3 (7B) families, distilled on
-      DAPO-Math-17K and evaluated on math (MATH500, Minerva, AMC23, AIME24/25) and science
-      (SciKnowEval, GPQA-Diamond) reasoning:
-    </p>
-    <ul class="points">
-      <li><strong>Consistent gains over vanilla OPD</strong> on both math and science reasoning, with the largest improvements on MATH500.</li>
-      <li><strong>Matches full-vocabulary OPD</strong> &mdash; the most expensive baseline &mdash; while reducing wall-clock cost substantially (up to ~58%).</li>
-      <li><strong>Order-of-magnitude lower gradient variance:</strong> vOPD's gradient norms stay 1&ndash;2 orders of magnitude below vanilla OPD throughout training, despite higher final accuracy.</li>
-      <li><strong>Unbiasedness matters:</strong> the biased <code>OPD<sub>top-k</sub></code> barely helps, while <code>vOPD<sub>top-k</sub></code> retains the full gains.</li>
-    </ul>
-    <p class="note">Full quantitative tables and ablations are in the <a href="https://arxiv.org/abs/2605.07865">paper</a>.</p>
-  </section>
+    <section id="results" aria-labelledby="results-title">
+      <h2 id="results-title">Results</h2>
+      <p>We evaluate seven teacher–student pairs from the Qwen3, Olmo-3, and Gemma-4 families (students from 0.6B to 14B) on mathematics, science, and instruction following. Math models train on DAPO-Math-17K for one epoch with LoRA. vOPD improves over base OPD in every setting, by <strong>up to +3.6 points</strong> in math average, and matches OPD<sub>full-V</sub> nearly everywhere at lower cost.</p>
+      <div class="table-scroll" role="region" aria-label="Math reasoning results" tabindex="0">
+        <table class="data-table math-table" data-source="tab:math-results">
+          <caption>Math reasoning: average accuracy (%)</caption>
+          <thead><tr><th scope="col">Method</th><th scope="col">MATH500<br>avg@8</th><th scope="col">Minerva<br>avg@8</th><th scope="col">AMC23<br>avg@32</th><th scope="col">AIME24/25<br>avg@32</th><th scope="col">Avg.</th></tr></thead>
+          <tbody>
+            <tr class="group"><th colspan="6">Qwen3-1.7B → Qwen3-1.7B-Base</th></tr>
+            <tr><th scope="row">Student</th><td>42.3</td><td>13.8</td><td>23.2</td><td>3.0</td><td>20.6</td></tr>
+            <tr><th scope="row">OPD</th><td>58.7</td><td>22.2</td><td>33.4</td><td>4.8</td><td>29.8</td></tr>
+            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>58.0</td><td>23.4</td><td>35.5</td><td>4.0</td><td>30.2</td></tr>
+            <tr><th scope="row">OPD<sub>full-V</sub></th><td>64.6</td><td>25.0</td><td class="emphasis">36.5</td><td>5.8</td><td>33.0</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td class="emphasis">64.9</td><td>25.2</td><td>36.1</td><td>5.6</td><td>33.0</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>64.0</td><td class="emphasis">26.2</td><td>36.1</td><td class="emphasis">6.2</td><td class="emphasis">33.1</td></tr>
+            <tr class="group"><th colspan="6">Qwen3-4B → Qwen3-4B-Base</th></tr>
+            <tr><th scope="row">Student</th><td>51.1</td><td>15.9</td><td>38.7</td><td>7.8</td><td>28.4</td></tr>
+            <tr><th scope="row">OPD</th><td>75.2</td><td>35.3</td><td>50.5</td><td>10.4</td><td>42.9</td></tr>
+            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>75.0</td><td>35.3</td><td>50.7</td><td>10.1</td><td>42.8</td></tr>
+            <tr><th scope="row">OPD<sub>full-V</sub></th><td>78.6</td><td>36.3</td><td>51.0</td><td class="emphasis">14.3</td><td>45.1</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td class="emphasis">79.3</td><td class="emphasis">37.6</td><td>51.2</td><td>13.2</td><td>45.3</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>78.9</td><td>37.2</td><td class="emphasis">52.0</td><td>13.5</td><td class="emphasis">45.4</td></tr>
+            <tr class="group"><th colspan="6">Olmo-3-7B-Think → Olmo-3-7B-Base</th></tr>
+            <tr><th scope="row">Student</th><td>43.1</td><td>11.6</td><td>20.6</td><td>5.4</td><td>20.2</td></tr>
+            <tr><th scope="row">OPD</th><td>61.2</td><td>18.4</td><td>32.5</td><td>7.4</td><td>29.9</td></tr>
+            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>58.8</td><td>21.5</td><td>32.3</td><td>5.5</td><td>29.5</td></tr>
+            <tr><th scope="row">OPD<sub>full-V</sub></th><td>62.8</td><td>21.7</td><td>34.0</td><td class="emphasis">8.6</td><td>31.8</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>64.0</td><td class="emphasis">23.9</td><td>35.9</td><td>8.4</td><td class="emphasis">33.1</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td class="emphasis">64.4</td><td>22.5</td><td class="emphasis">36.8</td><td>7.9</td><td>32.9</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">Best per setting in bold. <i>k</i> = 20 for both top-<i>k</i> methods. Pass@<i>n</i> results are in the paper.</p>
 
-  <section id="bibtex">
-    <h2>BibTeX</h2>
-    <pre class="bibtex">@article{oh2026klforakl,
+      <details class="result-details">
+        <summary>More teacher–student pairs: scale, family, and capability gap</summary>
+        <p>Under a severe capability gap (Qwen3-14B → Qwen3-0.6B-Base), base OPD lowers the student’s average from 12.3 to 11.6, while vOPD<sub>full-V</sub> raises it to 13.8.</p>
+        <div class="table-scroll" role="region" aria-label="Extended math results" tabindex="0">
+          <table class="data-table math-table" data-source="tab:appendix-math-results">
+            <caption>Extended math results: average accuracy (%)</caption>
+            <thead><tr><th scope="col">Method</th><th scope="col">MATH500</th><th scope="col">Minerva</th><th scope="col">AMC23</th><th scope="col">AIME24/25</th><th scope="col">Avg.</th></tr></thead>
+            <tbody>
+              <tr class="group"><th colspan="6">Qwen3-14B → Qwen3-14B-Base</th></tr>
+              <tr><th scope="row">Student</th><td>78.5</td><td>35.2</td><td>60.4</td><td>13.1</td><td>46.8</td></tr>
+              <tr><th scope="row">OPD</th><td>81.3</td><td>34.8</td><td>58.8</td><td>19.0</td><td>48.4</td></tr>
+              <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>83.4</td><td class="emphasis">39.4</td><td>59.4</td><td>19.5</td><td>50.4</td></tr>
+              <tr><th scope="row">OPD<sub>full-V</sub></th><td>83.3</td><td>39.0</td><td>58.8</td><td>18.7</td><td>50.0</td></tr>
+              <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>85.0</td><td>38.7</td><td>59.2</td><td class="emphasis">20.5</td><td>50.8</td></tr>
+              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td class="emphasis">85.2</td><td>35.9</td><td class="emphasis">62.1</td><td>20.4</td><td class="emphasis">50.9</td></tr>
+              <tr class="group"><th colspan="6">Gemma-4-12B-it → Gemma-4-E2B-it</th></tr>
+              <tr><th scope="row">Student</th><td>76.3</td><td>36.4</td><td>67.1</td><td>28.2</td><td>52.0</td></tr>
+              <tr><th scope="row">OPD</th><td>76.9</td><td>36.5</td><td>69.2</td><td>28.8</td><td>52.9</td></tr>
+              <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>78.9</td><td>37.4</td><td>70.0</td><td>28.8</td><td>53.8</td></tr>
+              <tr><th scope="row">OPD<sub>full-V</sub></th><td class="emphasis">80.3</td><td class="emphasis">37.8</td><td>71.3</td><td class="emphasis">33.7</td><td class="emphasis">55.7</td></tr>
+              <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>76.7</td><td>35.3</td><td>72.8</td><td>32.9</td><td>54.4</td></tr>
+              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>78.3</td><td>37.4</td><td class="emphasis">73.5</td><td>31.7</td><td>55.2</td></tr>
+              <tr class="group"><th colspan="6">Qwen3-1.7B → Qwen3-0.6B-Base</th></tr>
+              <tr><th scope="row">Student</th><td>30.9</td><td>5.6</td><td>12.3</td><td>0.4</td><td>12.3</td></tr>
+              <tr><th scope="row">OPD</th><td>41.4</td><td>8.1</td><td>19.3</td><td>1.1</td><td>17.5</td></tr>
+              <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>43.7</td><td>12.7</td><td>21.8</td><td class="emphasis">1.5</td><td>19.9</td></tr>
+              <tr><th scope="row">OPD<sub>full-V</sub></th><td class="emphasis">47.3</td><td>12.8</td><td>20.7</td><td>1.4</td><td>20.6</td></tr>
+              <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>44.4</td><td>13.7</td><td>20.9</td><td>0.9</td><td>20.0</td></tr>
+              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>46.5</td><td class="emphasis">14.3</td><td class="emphasis">22.3</td><td>1.4</td><td class="emphasis">21.1</td></tr>
+              <tr class="group"><th colspan="6">Qwen3-14B → Qwen3-0.6B-Base (severe gap)</th></tr>
+              <tr><th scope="row">Student</th><td>30.9</td><td>5.6</td><td class="emphasis">12.3</td><td class="emphasis">0.4</td><td>12.3</td></tr>
+              <tr><th scope="row">OPD</th><td>28.3</td><td>8.8</td><td>9.3</td><td>0.1</td><td>11.6</td></tr>
+              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td class="emphasis">35.7</td><td class="emphasis">9.8</td><td>9.7</td><td>0.2</td><td class="emphasis">13.8</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <h3>Beyond math</h3>
+      <p>In the Qwen3-1.7B setting, both vOPD variants improve over base OPD by about 4–5 points on SciKnowEval and GPQA-Diamond, and by up to 5.8 points on IFEval. vOPD<sub>full-V</sub> stays within 1.3 points of OPD<sub>full-V</sub> on every benchmark at lower cost.</p>
+      <div class="table-scroll" role="region" aria-label="Science and instruction-following results" tabindex="0">
+        <table class="data-table" data-source="tab:science-ablation">
+          <caption>Science and instruction following: avg@8 (%)</caption>
+          <thead><tr><th scope="col">Method</th><th scope="col">SciKnowEval</th><th scope="col">GPQA-D</th><th scope="col">IFEval</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Student</th><td>26.1</td><td>20.4</td><td>19.8</td></tr>
+            <tr><th scope="row">OPD</th><td>29.3</td><td>24.7</td><td>30.6</td></tr>
+            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>29.7</td><td>24.1</td><td>34.0</td></tr>
+            <tr><th scope="row">OPD<sub>full-V</sub></th><td class="emphasis">35.1</td><td class="emphasis">28.7</td><td class="emphasis">37.7</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>33.2</td><td>28.6</td><td>34.8</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>34.7</td><td>28.4</td><td>36.4</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Training stability</h3>
+      <p>In a representative Qwen3-4B run, base OPD improves quickly and then collapses below its starting accuracy. vOPD<sub>full-V</sub> improves steadily and stays stable.</p>
+      <div class="table-scroll" role="region" aria-label="MATH500 over training steps" tabindex="0">
+        <table class="data-table" data-source="tab:stability">
+          <caption>MATH500 avg@8 over training steps (Qwen3-4B → Qwen3-4B-Base)</caption>
+          <thead><tr><th scope="col">Method</th><th scope="col">Step 0</th><th scope="col">25</th><th scope="col">50</th><th scope="col">75</th><th scope="col">100</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">OPD</th><td>51.1</td><td>75.2</td><td>69.4</td><td>36.4</td><td>25.8</td></tr>
+            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>51.1</td><td>76.3</td><td>78.9</td><td>78.6</td><td class="emphasis">78.8</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="analysis" aria-labelledby="analysis-title">
+      <h2 id="analysis-title">Why does it work?</h2>
+      <h3 class="first-subheading">The baseline damps the noisy negative tail</h3>
+      <p>We log every token-level reward and advantage from the first training batch (about 55k tokens). The OPD reward has a long negative tail driven by high-mismatch tokens. Since the KL is non-negative, the vOPD advantage only shifts rewards upward and compresses this tail toward zero.</p>
+      <p>The shift is <strong>selective</strong>. Positive-reward tokens are largely unchanged. Among tokens with similar negative rewards, those in high-KL contexts are damped almost to zero, while those in low-KL contexts keep advantages close to their rewards. Since accuracy improves, what is removed is noise rather than signal. Uniform reward clipping (REOPOLD) does not match this: vOPD beats it by more than 3 points on average.</p>
+      <figure class="figure" id="reward-figure">
+        <a href="assets/reward.png" target="_blank" rel="noopener" aria-label="Open the reward and advantage figure at full size">
+          <img src="assets/reward.png" width="3004" height="1027" loading="lazy" alt="Left: histogram on a log scale where the reward has a long negative tail down to about minus 20 and the advantage is shifted right with a compressed tail. Right: scatter of advantage versus reward where all points lie on or to the right of y equals x.">
+        </a>
+        <figcaption><strong>Reward vs. advantage.</strong> Left: marginal distributions. Right: per-token scatter (x: advantage, y: reward); all points lie on or right of y = x. Qwen3-1.7B → Qwen3-1.7B-Base. <a href="assets/reward.png" target="_blank" rel="noopener">Full size</a></figcaption>
+      </figure>
+
+      <h3>Lower gradient variance</h3>
+      <p>We estimate the trace of the gradient variance from AdamW’s moment estimates, which adds no training overhead. All vOPD variants reduce run-averaged variance by <strong>45–74%</strong> relative to base OPD, with the largest gap early in training where student and teacher disagree most. Gradient norms of vOPD<sub>full-V</sub> stay orders of magnitude below base OPD, yet it reaches higher accuracy, so OPD’s large gradients are mostly variance.</p>
+      <figure class="figure" id="gradient-figure">
+        <a href="assets/gradient_analysis.png" target="_blank" rel="noopener" aria-label="Open the gradient statistics figure at full size">
+          <img src="assets/gradient_analysis.png" width="2707" height="887" loading="lazy" alt="Left: gradient variance over 100 steps, where OPD starts near 6.5e-3 and stays highest while vOPD top-5, top-20 and full-V stay below 3.2e-3. Right: gradient norm on a log scale, where OPD is around 10 to 100 and vOPD full-V is around 0.01 to 0.1.">
+        </a>
+        <figcaption><strong>Gradient statistics</strong> in the Qwen3-1.7B setting. Left: trace of the gradient variance. Right: gradient norm (log scale). <a href="assets/gradient_analysis.png" target="_blank" rel="noopener">Full size</a></figcaption>
+      </figure>
+    </section>
+
+    <section id="cost" aria-labelledby="cost-title">
+      <h2 id="cost-title">Cost and the choice of <i>k</i></h2>
+      <h3 class="first-subheading">Wall-clock time</h3>
+      <p>On a single H200, both vOPD variants add only a modest overhead over base OPD. At 4B the gaps widen: vOPD cuts per-step time by <strong>up to 57.7%</strong> relative to OPD<sub>full-V</sub>, and OPD<sub>top-<i>k</i></sub> becomes considerably slower than both vOPD variants.</p>
+      <figure class="figure" id="time-figure">
+        <a href="assets/time.png" target="_blank" rel="noopener" aria-label="Open the wall-clock time figure at full size">
+          <img src="assets/time.png" width="2801" height="771" loading="lazy" alt="Per-step time. 1.7B: OPD 22.21 s, OPD top-k 30.96 s, OPD full-V 41.12 s, vOPD top-k 30.76 s, vOPD full-V 30.57 s. 4B: OPD 25.05 s, OPD top-k 48.76 s, OPD full-V 77.66 s, vOPD top-k 32.88 s, vOPD full-V 33.46 s.">
+        </a>
+        <figcaption><strong>Per-step wall-clock time</strong> at 1.7B and 4B. Error bars show variance. <a href="assets/time.png" target="_blank" rel="noopener">Full size</a></figcaption>
+      </figure>
+
+      <h3>Any nonzero <i>k</i> works</h3>
+      <p>Average accuracy is stable across <i>k</i> ∈ {5, 20, 50, 100} and the full vocabulary, all well above OPD (which corresponds to no baseline). The baseline’s error shrinks quickly with <i>k</i>; even <i>k</i> = 5, with visible error, matches vOPD<sub>full-V</sub>. A coarse value estimate is enough for stable training.</p>
+      <figure class="figure" id="ablation-figure">
+        <a href="assets/full_plot_square.png" target="_blank" rel="noopener" aria-label="Open the top-k ablation figure at full size">
+          <img src="assets/full_plot_square.png" width="4109" height="1160" loading="lazy" alt="Left: MATH500 accuracy is 58.7 for OPD and 63.9 to 65.1 for all vOPD variants; average accuracy is 29.8 for OPD and 32.3 to 33.4 for vOPD. Right: mean squared error of the baseline drops from about 0.93 for OPD to 0.13 at k equals 5 and near zero beyond k equals 20.">
+        </a>
+        <figcaption><strong>Choice of <i>k</i>.</strong> Left: accuracy of vOPD<sub>top-<i>k</i></sub> for various <i>k</i>. Right: mean squared error of the top-<i>k</i> KL baseline relative to the full-vocabulary KL. <a href="assets/full_plot_square.png" target="_blank" rel="noopener">Full size</a></figcaption>
+      </figure>
+    </section>
+
+    <section id="bibtex" aria-labelledby="bibtex-title">
+      <div class="citation-heading">
+        <h2 id="bibtex-title">BibTeX</h2>
+        <div class="citation-actions"><a href="citation.bib" download>Download</a><button id="copy-citation" type="button" hidden>Copy</button></div>
+      </div>
+      <pre><code id="citation">@article{oh2026klforakl,
   title   = {KL for a KL: On-Policy Distillation with Control Variate Baseline},
   author  = {Oh, Minjae and Song, Sangjun and Choi, Gyubin and Choi, Yunho and Jo, Yohan},
   journal = {arXiv preprint arXiv:2605.07865},
   year    = {2026}
-}</pre>
-  </section>
-
-  <footer>
-    <p>Seoul National University &middot; HOLI Lab &middot; 2026</p>
-  </footer>
-
-</main>
+}</code></pre>
+      <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
 </body>
 </html>
