@@ -2,11 +2,11 @@
   // Colors follow the method, never its rank. Order validated with the dataviz palette checker.
   const METHODS = {
     student: { label: 'Student', html: 'Student', color: '#b4b4bb' },
-    opd: { label: 'OPD', html: 'OPD', color: '#ee7fac' },
-    opdTopk: { label: 'OPD top-k', html: 'OPD<sub>top-<i>k</i></sub>', color: '#f2a600' },
-    opdFull: { label: 'OPD full-V', html: 'OPD<sub>full-V</sub>', color: '#6a4ce2' },
-    vopdTopk: { label: 'vOPD top-k', html: 'vOPD<sub>top-<i>k</i></sub>', color: '#00b894', ours: true },
-    vopdFull: { label: 'vOPD full-V', html: 'vOPD<sub>full-V</sub>', color: '#257de0', ours: true },
+    opd: { label: 'OPD', html: 'OPD', color: '#c4c7cf' },
+    opdTopk: { label: 'OPD top-k', html: 'OPD<sub>top-<i>k</i></sub>', color: '#a0a4b0' },
+    opdFull: { label: 'OPD full-V', html: 'OPD<sub>full-V</sub>', color: '#737887' },
+    vopdTopk: { label: 'vOPD top-k', html: 'vOPD<sub>top-<i>k</i></sub>', color: '#7fb2ee', ours: true },
+    vopdFull: { label: 'vOPD full-V', html: 'vOPD<sub>full-V</sub>', color: '#1f63c4', ours: true },
   };
   const ALL = ['student', 'opd', 'opdTopk', 'opdFull', 'vopdTopk', 'vopdFull'];
 
