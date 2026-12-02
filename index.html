@@ -7,9 +7,9 @@
   <meta name="description" content="vOPD stabilizes on-policy distillation by subtracting a closed-form value baseline, the per-token negative reverse KL, keeping the gradient unbiased with no extra backward pass.">
   <meta name="author" content="Minjae Oh, Sangjun Song, Gyubin Choi, Yunho Choi, Yohan Jo">
   <link rel="canonical" href="https://holi-lab.github.io/vOPD/">
-  <link rel="icon" href="assets/mj-tab-20260925.ico" sizes="any">
-  <link rel="icon" href="assets/mj-tab-20260925.png" type="image/png" sizes="32x32">
-  <link rel="apple-touch-icon" href="assets/mj-touch-20260925.png" sizes="180x180">
+  <link rel="icon" href="assets/favicon.ico?v=flask-1" sizes="any">
+  <link rel="icon" href="assets/favicon.svg?v=flask-1" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=flask-1">
   <meta name="citation_title" content="KL for a KL: On-Policy Distillation with Control Variate Baseline">
   <meta name="citation_author" content="Minjae Oh">
   <meta name="citation_author" content="Sangjun Song">
@@ -29,6 +29,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&amp;display=swap">
   <link rel="stylesheet" href="assets/site.css?v=1">
   <script src="assets/site.js" defer></script>
+  <script src="assets/charts.js?v=2" defer></script>
   <link rel="stylesheet" href="assets/page-toc.css?v=1">
   <script src="assets/page-toc.js?v=1" defer></script>
   <script>window.MathJax = { tex: { inlineMath: [['\\(', '\\)']] }, chtml: { scale: 0.95 } };</script>
@@ -47,6 +48,7 @@
           <a href="#overview">Why OPD is unstable</a>
           <a href="#method">The closed-form baseline</a>
           <a href="#results">Results</a>
+          <a href="#more-results">More benchmarks and ablations</a>
           <a href="#analysis">Why it works</a>
           <a href="#cost">Cost and the choice of <i>k</i></a>
           <a href="#bibtex">BibTeX</a>
@@ -116,104 +118,28 @@
     <section id="results" aria-labelledby="results-title">
       <h2 id="results-title">Results</h2>
       <p>We evaluate seven teacher–student pairs from the Qwen3, Olmo-3, and Gemma-4 families (students from 0.6B to 14B) on mathematics, science, and instruction following. Math models train on DAPO-Math-17K for one epoch with LoRA. vOPD improves over base OPD in every setting, by <strong>up to +3.6 points</strong> in math average, and matches OPD<sub>full-V</sub> nearly everywhere at lower cost.</p>
-      <div class="table-scroll" role="region" aria-label="Math reasoning results" tabindex="0">
-        <table class="data-table math-table" data-source="tab:math-results">
-          <caption>Math reasoning: average accuracy (%)</caption>
-          <thead><tr><th scope="col">Method</th><th scope="col">MATH500<br>avg@8</th><th scope="col">Minerva<br>avg@8</th><th scope="col">AMC23<br>avg@32</th><th scope="col">AIME24/25<br>avg@32</th><th scope="col">Avg.</th></tr></thead>
-          <tbody>
-            <tr class="group"><th colspan="6">Qwen3-1.7B → Qwen3-1.7B-Base</th></tr>
-            <tr><th scope="row">Student</th><td>42.3</td><td>13.8</td><td>23.2</td><td>3.0</td><td>20.6</td></tr>
-            <tr><th scope="row">OPD</th><td>58.7</td><td>22.2</td><td>33.4</td><td>4.8</td><td>29.8</td></tr>
-            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>58.0</td><td>23.4</td><td>35.5</td><td>4.0</td><td>30.2</td></tr>
-            <tr><th scope="row">OPD<sub>full-V</sub></th><td>64.6</td><td>25.0</td><td class="emphasis">36.5</td><td>5.8</td><td>33.0</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td class="emphasis">64.9</td><td>25.2</td><td>36.1</td><td>5.6</td><td>33.0</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>64.0</td><td class="emphasis">26.2</td><td>36.1</td><td class="emphasis">6.2</td><td class="emphasis">33.1</td></tr>
-            <tr class="group"><th colspan="6">Qwen3-4B → Qwen3-4B-Base</th></tr>
-            <tr><th scope="row">Student</th><td>51.1</td><td>15.9</td><td>38.7</td><td>7.8</td><td>28.4</td></tr>
-            <tr><th scope="row">OPD</th><td>75.2</td><td>35.3</td><td>50.5</td><td>10.4</td><td>42.9</td></tr>
-            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>75.0</td><td>35.3</td><td>50.7</td><td>10.1</td><td>42.8</td></tr>
-            <tr><th scope="row">OPD<sub>full-V</sub></th><td>78.6</td><td>36.3</td><td>51.0</td><td class="emphasis">14.3</td><td>45.1</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td class="emphasis">79.3</td><td class="emphasis">37.6</td><td>51.2</td><td>13.2</td><td>45.3</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>78.9</td><td>37.2</td><td class="emphasis">52.0</td><td>13.5</td><td class="emphasis">45.4</td></tr>
-            <tr class="group"><th colspan="6">Olmo-3-7B-Think → Olmo-3-7B-Base</th></tr>
-            <tr><th scope="row">Student</th><td>43.1</td><td>11.6</td><td>20.6</td><td>5.4</td><td>20.2</td></tr>
-            <tr><th scope="row">OPD</th><td>61.2</td><td>18.4</td><td>32.5</td><td>7.4</td><td>29.9</td></tr>
-            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>58.8</td><td>21.5</td><td>32.3</td><td>5.5</td><td>29.5</td></tr>
-            <tr><th scope="row">OPD<sub>full-V</sub></th><td>62.8</td><td>21.7</td><td>34.0</td><td class="emphasis">8.6</td><td>31.8</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>64.0</td><td class="emphasis">23.9</td><td>35.9</td><td>8.4</td><td class="emphasis">33.1</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td class="emphasis">64.4</td><td>22.5</td><td class="emphasis">36.8</td><td>7.9</td><td>32.9</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="table-note">Best per setting in bold. <i>k</i> = 20 for both top-<i>k</i> methods. Pass@<i>n</i> results are in the paper.</p>
+      <div class="chart-block" id="chart-main"></div>
+      <p class="table-note">Mean of avg@<i>n</i> over MATH500, Minerva, AMC23, and AIME24/25. <i>k</i> = 20 for both top-<i>k</i> methods. Hover a bar for exact values.</p>
+    </section>
 
-      <details class="result-details">
-        <summary>More teacher–student pairs: scale, family, and capability gap</summary>
-        <p>Under a severe capability gap (Qwen3-14B → Qwen3-0.6B-Base), base OPD lowers the student’s average from 12.3 to 11.6, while vOPD<sub>full-V</sub> raises it to 13.8.</p>
-        <div class="table-scroll" role="region" aria-label="Extended math results" tabindex="0">
-          <table class="data-table math-table" data-source="tab:appendix-math-results">
-            <caption>Extended math results: average accuracy (%)</caption>
-            <thead><tr><th scope="col">Method</th><th scope="col">MATH500</th><th scope="col">Minerva</th><th scope="col">AMC23</th><th scope="col">AIME24/25</th><th scope="col">Avg.</th></tr></thead>
-            <tbody>
-              <tr class="group"><th colspan="6">Qwen3-14B → Qwen3-14B-Base</th></tr>
-              <tr><th scope="row">Student</th><td>78.5</td><td>35.2</td><td>60.4</td><td>13.1</td><td>46.8</td></tr>
-              <tr><th scope="row">OPD</th><td>81.3</td><td>34.8</td><td>58.8</td><td>19.0</td><td>48.4</td></tr>
-              <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>83.4</td><td class="emphasis">39.4</td><td>59.4</td><td>19.5</td><td>50.4</td></tr>
-              <tr><th scope="row">OPD<sub>full-V</sub></th><td>83.3</td><td>39.0</td><td>58.8</td><td>18.7</td><td>50.0</td></tr>
-              <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>85.0</td><td>38.7</td><td>59.2</td><td class="emphasis">20.5</td><td>50.8</td></tr>
-              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td class="emphasis">85.2</td><td>35.9</td><td class="emphasis">62.1</td><td>20.4</td><td class="emphasis">50.9</td></tr>
-              <tr class="group"><th colspan="6">Gemma-4-12B-it → Gemma-4-E2B-it</th></tr>
-              <tr><th scope="row">Student</th><td>76.3</td><td>36.4</td><td>67.1</td><td>28.2</td><td>52.0</td></tr>
-              <tr><th scope="row">OPD</th><td>76.9</td><td>36.5</td><td>69.2</td><td>28.8</td><td>52.9</td></tr>
-              <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>78.9</td><td>37.4</td><td>70.0</td><td>28.8</td><td>53.8</td></tr>
-              <tr><th scope="row">OPD<sub>full-V</sub></th><td class="emphasis">80.3</td><td class="emphasis">37.8</td><td>71.3</td><td class="emphasis">33.7</td><td class="emphasis">55.7</td></tr>
-              <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>76.7</td><td>35.3</td><td>72.8</td><td>32.9</td><td>54.4</td></tr>
-              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>78.3</td><td>37.4</td><td class="emphasis">73.5</td><td>31.7</td><td>55.2</td></tr>
-              <tr class="group"><th colspan="6">Qwen3-1.7B → Qwen3-0.6B-Base</th></tr>
-              <tr><th scope="row">Student</th><td>30.9</td><td>5.6</td><td>12.3</td><td>0.4</td><td>12.3</td></tr>
-              <tr><th scope="row">OPD</th><td>41.4</td><td>8.1</td><td>19.3</td><td>1.1</td><td>17.5</td></tr>
-              <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>43.7</td><td>12.7</td><td>21.8</td><td class="emphasis">1.5</td><td>19.9</td></tr>
-              <tr><th scope="row">OPD<sub>full-V</sub></th><td class="emphasis">47.3</td><td>12.8</td><td>20.7</td><td>1.4</td><td>20.6</td></tr>
-              <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>44.4</td><td>13.7</td><td>20.9</td><td>0.9</td><td>20.0</td></tr>
-              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>46.5</td><td class="emphasis">14.3</td><td class="emphasis">22.3</td><td>1.4</td><td class="emphasis">21.1</td></tr>
-              <tr class="group"><th colspan="6">Qwen3-14B → Qwen3-0.6B-Base (severe gap)</th></tr>
-              <tr><th scope="row">Student</th><td>30.9</td><td>5.6</td><td class="emphasis">12.3</td><td class="emphasis">0.4</td><td>12.3</td></tr>
-              <tr><th scope="row">OPD</th><td>28.3</td><td>8.8</td><td>9.3</td><td>0.1</td><td>11.6</td></tr>
-              <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td class="emphasis">35.7</td><td class="emphasis">9.8</td><td>9.7</td><td>0.2</td><td class="emphasis">13.8</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
+    <section id="more-results" aria-labelledby="more-title">
+      <h2 id="more-title">More benchmarks and ablations</h2>
+      <h3 class="first-subheading">Per benchmark, and more teacher–student pairs</h3>
+      <p>The tabs add Qwen3-14B (scale), Gemma-4 (model family), and two 0.6B students (capability gap). Under a severe gap (14B → 0.6B), base OPD lowers the student’s average from 12.3 to 11.6, while vOPD<sub>full-V</sub> raises it to 13.8.</p>
+      <div class="chart-block" id="chart-math"></div>
+      <p class="table-note">avg@8 for MATH500 and Minerva, avg@32 for AMC23 and AIME24/25. Pass@<i>n</i> results are in the paper.</p>
 
       <h3>Beyond math</h3>
       <p>In the Qwen3-1.7B setting, both vOPD variants improve over base OPD by about 4–5 points on SciKnowEval and GPQA-Diamond, and by up to 5.8 points on IFEval. vOPD<sub>full-V</sub> stays within 1.3 points of OPD<sub>full-V</sub> on every benchmark at lower cost.</p>
-      <div class="table-scroll" role="region" aria-label="Science and instruction-following results" tabindex="0">
-        <table class="data-table" data-source="tab:science-ablation">
-          <caption>Science and instruction following: avg@8 (%)</caption>
-          <thead><tr><th scope="col">Method</th><th scope="col">SciKnowEval</th><th scope="col">GPQA-D</th><th scope="col">IFEval</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Student</th><td>26.1</td><td>20.4</td><td>19.8</td></tr>
-            <tr><th scope="row">OPD</th><td>29.3</td><td>24.7</td><td>30.6</td></tr>
-            <tr><th scope="row">OPD<sub>top-<i>k</i></sub></th><td>29.7</td><td>24.1</td><td>34.0</td></tr>
-            <tr><th scope="row">OPD<sub>full-V</sub></th><td class="emphasis">35.1</td><td class="emphasis">28.7</td><td class="emphasis">37.7</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>top-<i>k</i></sub></th><td>33.2</td><td>28.6</td><td>34.8</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>34.7</td><td>28.4</td><td>36.4</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <div class="chart-block" id="chart-science"></div>
 
       <h3>Training stability</h3>
       <p>In a representative Qwen3-4B run, base OPD improves quickly and then collapses below its starting accuracy. vOPD<sub>full-V</sub> improves steadily and stays stable.</p>
-      <div class="table-scroll" role="region" aria-label="MATH500 over training steps" tabindex="0">
-        <table class="data-table" data-source="tab:stability">
-          <caption>MATH500 avg@8 over training steps (Qwen3-4B → Qwen3-4B-Base)</caption>
-          <thead><tr><th scope="col">Method</th><th scope="col">Step 0</th><th scope="col">25</th><th scope="col">50</th><th scope="col">75</th><th scope="col">100</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">OPD</th><td>51.1</td><td>75.2</td><td>69.4</td><td>36.4</td><td>25.8</td></tr>
-            <tr class="ours"><th scope="row">vOPD<sub>full-V</sub></th><td>51.1</td><td>76.3</td><td>78.9</td><td>78.6</td><td class="emphasis">78.8</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <div class="chart-block" id="chart-stability"></div>
+
+      <h3>Response length</h3>
+      <p>vOPD outperforms base OPD at every maximum response length, including 512 tokens, a quarter of the default budget. Uniform reward clipping (REOPOLD, λ = 0.1 or 0.3) reaches a 30.0 average in the same setting, versus 33.1 for vOPD<sub>full-V</sub>.</p>
+      <div class="chart-block" id="chart-length"></div>
     </section>
 
     <section id="analysis" aria-labelledby="analysis-title">

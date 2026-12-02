@@ -149,3 +149,33 @@ main > section:not(.hero), .tldr {
 .axes-table { min-width: 600px; }
 .axes-table td { text-align: center; }
 .data-table tbody th { white-space: nowrap; }
+/* Bar charts */
+.chart-block { margin: 22px 0 10px; }
+.chart-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+.chart-tabs button { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: #fff; color: var(--muted); cursor: pointer; }
+.chart-tabs button:hover { background: var(--surface); color: var(--text); }
+.chart-tabs button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #fff; }
+.chart-title { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 6px; font-size: 13px; color: var(--text); }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.legend-item.ours { font-weight: 600; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.chart-host { position: relative; }
+.chart-scroll { overflow-x: auto; }
+.bar-chart { display: block; width: 100%; min-width: 540px; height: auto; font-family: inherit; }
+.bar-chart .grid { stroke: #ececf0; stroke-width: 1; }
+.bar-chart .axis { stroke: #c9cad1; stroke-width: 1; }
+.bar-chart .tick { fill: var(--muted); font-size: 11px; }
+.bar-chart .group-label { fill: var(--text); font-size: 12.5px; font-weight: 500; }
+.bar-chart .bar { transition: opacity .12s; }
+.bar-chart .bar.dim { opacity: .35; }
+.bar-chart .hit { fill: transparent; cursor: default; outline: none; }
+.chart-tip { position: absolute; z-index: 5; min-width: 180px; padding: 8px 10px; background: #fff; border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.08); font-size: 12.5px; line-height: 1.5; pointer-events: none; }
+.chart-tip strong { display: block; margin-bottom: 4px; }
+.tip-row { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; color: var(--muted); }
+.tip-row.on { color: var(--text); font-weight: 600; }
+.tip-val { font-variant-numeric: tabular-nums; }
+.chart-details { margin-top: 10px; }
+.chart-details .data-table td { text-align: right; }
+.bar-chart .bar-label { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.bar-chart .bar-label.ours { fill: var(--text); font-weight: 600; }

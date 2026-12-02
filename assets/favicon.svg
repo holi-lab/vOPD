@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>vOPD: distilling a teacher into a student</title>
+  <rect width="64" height="64" rx="14" fill="#1f63b8"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 12v15A13.6 13.6 0 1 0 28 27V12M16.5 12h15" stroke-width="4"/>
+    <path d="M29 19l17 9" stroke-width="3.5"/>
+  </g>
+  <g fill="#fff">
+    <path d="M15 43Q19.5 40 24 43T33 43A9.5 9.5 0 0 1 15 43Z"/>
+    <circle cx="20.5" cy="36" r="1.8"/>
+    <circle cx="27.5" cy="36" r="1.8"/>
+    <path d="M48 33c-2.6 3.2-4.2 5.4-4.2 7.4a4.2 4.2 0 0 0 8.4 0c0-2-1.6-4.2-4.2-7.4z"/>
+  </g>
+</svg>
