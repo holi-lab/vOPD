@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -109,6 +110,10 @@ class VOPDConfig(_BaseConfig):
 
         > Parameters that control the training
 
+        f_divergence_type (`str`, *optional*, defaults to `"reverse_kl"`):
+            Distillation objective. Choose `"reverse_kl"`, `"forward_kl"`, `"js_divergence"`, or `"alpha_divergence"`.
+        f_alpha_divergence_coef (`float`, *optional*, defaults to `0.5`):
+            Student exponent for alpha divergence, from forward KL at 0 to reverse KL at 1.
         vopd_top_k (`int`, *optional*, defaults to `0`):
             Number of student top-k tokens used for the vOPD baseline. `0` uses the full vocabulary.
         max_tool_calling_iterations (`int`, *optional*):
@@ -270,6 +275,14 @@ class VOPDConfig(_BaseConfig):
         metadata={"help": "Tensor parallel size for the colocated student vLLM engine."},
     )
 
+    f_divergence_type: str = field(
+        default="reverse_kl",
+        metadata={"help": "Distillation objective: reverse_kl, forward_kl, js_divergence, or alpha_divergence."},
+    )
+    f_alpha_divergence_coef: float = field(
+        default=0.5,
+        metadata={"help": "Student exponent in [0, 1] for alpha_divergence."},
+    )
     vopd_top_k: int = field(
         default=0,
         metadata={"help": "Student top-k support for the vOPD baseline; 0 uses the full vocabulary."},
@@ -312,10 +325,14 @@ class VOPDConfig(_BaseConfig):
         if self.pad_to_multiple_of == "auto":
             self.pad_to_multiple_of = 128 if self.device.type == "neuron" else None
 
-        if self.vopd_top_k < 0:
-            raise ValueError("vopd_top_k must be nonnegative.")
-        if self.temperature <= 0:
-            raise ValueError("vOPD requires a positive sampling temperature.")
+        if self.f_divergence_type not in ("reverse_kl", "forward_kl", "js_divergence", "alpha_divergence"):
+            raise ValueError(f"Unknown f_divergence_type: {self.f_divergence_type}")
+        if self.f_divergence_type == "alpha_divergence" and not 0 <= self.f_alpha_divergence_coef <= 1:
+            raise ValueError("f_alpha_divergence_coef must be in [0, 1].")
+        if type(self.vopd_top_k) is not int or self.vopd_top_k < 0:
+            raise ValueError("vopd_top_k must be a nonnegative integer.")
+        if not math.isfinite(self.temperature) or self.temperature <= 0:
+            raise ValueError("vOPD requires a finite positive sampling temperature.")
 
         if self.parallelism_config is not None and (
             self.parallelism_config.cp_enabled or self.parallelism_config.sp_enabled

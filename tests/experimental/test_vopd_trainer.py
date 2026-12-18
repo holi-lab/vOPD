@@ -65,9 +65,14 @@ def test_vopd_lora_dropout(tmp_path):
 
 @pytest.mark.parametrize("top_k", [0, 1, 3, 7, 100])
 @pytest.mark.parametrize("temperature", [0.7, 1.0])
-def test_vopd_gradient_matches_exact_action_expectation(top_k, temperature):
+@pytest.mark.parametrize(
+    "kind,alpha",
+    [("reverse_kl", 1), ("forward_kl", 0), ("js_divergence", 0.5)]
+    + [("alpha_divergence", a) for a in (0, 0.3, 0.5, 1)],
+)
+def test_vopd_gradient_matches_exact_action_expectation(top_k, temperature, kind, alpha):
     # Enumerate every action at one fixed context. Its probability-weighted vOPD
-    # gradient must equal the exact reverse-KL gradient, for ANY detached baseline.
+    # gradient must equal the exact divergence gradient, for ANY detached baseline.
     torch.manual_seed(4)
     vocab = 7
     student = torch.randn(1, 1, vocab, requires_grad=True)
@@ -87,12 +92,22 @@ def test_vopd_gradient_matches_exact_action_expectation(top_k, temperature):
             completion_ids=torch.tensor([[action]]),
             vopd_top_k=top_k,
             temperature=temperature,
+            f_divergence_type=kind,
+            f_alpha_divergence_coef=alpha,
         )
         grad = torch.autograd.grad(loss, student, retain_graph=True)[0]
         expected_gradient += probabilities[action] * grad
     p = (student / temperature).log_softmax(-1)
     q = (teacher.detach() / temperature).log_softmax(-1)
-    exact = (p.exp() * (p - q)).sum()
+    if kind == "js_divergence":
+        m = ((p.exp() + q.exp()) / 2).log()
+        exact = 0.5 * (p.exp() * (p - m) + q.exp() * (q - m)).sum()
+    elif alpha == 1:
+        exact = (p.exp() * (p - q)).sum()
+    elif alpha == 0:
+        exact = (q.exp() * (q - p)).sum()
+    else:
+        exact = (1 - (p.exp() ** alpha * q.exp() ** (1 - alpha)).sum()) / (alpha * (1 - alpha))
     torch.testing.assert_close(expected_gradient, torch.autograd.grad(exact, student)[0], atol=2e-6, rtol=2e-5)
     loss.backward()
     assert teacher.grad is None and teacher_weights.grad is None
@@ -100,7 +115,8 @@ def test_vopd_gradient_matches_exact_action_expectation(top_k, temperature):
 
 @pytest.mark.parametrize("top_k", [0, 1, 3, 7, 100])
 @pytest.mark.parametrize("all_masked", [False, True])
-def test_vopd_chunk_mask_and_reference(top_k, all_masked):
+@pytest.mark.parametrize("kind", ["reverse_kl", "forward_kl", "js_divergence", "alpha_divergence"])
+def test_vopd_chunk_mask_and_reference(top_k, all_masked, kind):
     torch.manual_seed(10)
     student = torch.randn(2, 4, 7, requires_grad=True)
     teacher = torch.randn(2, 4, 7, requires_grad=True)
@@ -114,6 +130,8 @@ def test_vopd_chunk_mask_and_reference(top_k, all_masked):
         mask,
         3,
         num_items_in_batch=None if all_masked else 10,
+        f_divergence_type=kind,
+        f_alpha_divergence_coef=0.3,
         temperature=0.7,
         completion_ids=ids,
         vopd_top_k=top_k,
@@ -128,11 +146,112 @@ def test_vopd_chunk_mask_and_reference(top_k, all_masked):
         q_base = q.gather(-1, support).log_softmax(-1)
     else:
         p_base, q_base = p, q
-    kl = (p_base.exp() * (p_base - q_base)).sum(-1)
-    expected = ((p_sample - q_sample - kl).detach() * p_sample * mask).sum() / (1 if all_masked else 10)
+
+    def derivative(log_p, log_q):
+        ratio = log_q.exp() / log_p.exp()
+        if kind == "reverse_kl":
+            return log_p - log_q
+        if kind == "forward_kl":
+            return -ratio
+        if kind == "js_divergence":
+            return 0.5 * (2 / (1 + ratio)).log()
+        return -(ratio**0.7) / 0.7
+
+    baseline = (p_base.exp() * derivative(p_base, q_base)).sum(-1)
+    centered = derivative(p_sample, q_sample) - baseline
+    expected = (centered.detach() * p_sample * mask).sum() / (1 if all_masked else 10)
     torch.testing.assert_close(loss, expected)
     torch.testing.assert_close(torch.autograd.grad(loss, student)[0], torch.autograd.grad(expected, student)[0])
     assert n_valid == mask.sum()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
+@pytest.mark.parametrize("kind", ["reverse_kl", "forward_kl", "alpha_divergence", "js_divergence"])
+def test_vopd_extreme_ratios(kind, dtype):
+    # A finite per-token loss can still overflow the reduction, the gradient norm, or the LM head backward.
+    student = torch.tensor([[[0.0, -500.0]] * 64], dtype=dtype, requires_grad=True)
+    teacher = student.detach().flip(-1)
+    weight = torch.eye(2, requires_grad=True)
+    loss, _, _ = _chunked_vopd_loss(
+        student,
+        teacher,
+        weight,
+        torch.eye(2),
+        torch.ones(1, 64),
+        chunk_size=17,
+        completion_ids=torch.ones(1, 64, dtype=torch.long),
+        f_divergence_type=kind,
+    )
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert torch.isfinite(student.grad.float().norm())
+    assert torch.isfinite(weight.grad.norm())
+    assert (student.grad[..., 1] < 0).all()
+    assert weight.grad[1, 1] > 0
+
+
+@pytest.mark.parametrize("kind", ["reverse_kl", "forward_kl", "js_divergence", "alpha_divergence"])
+def test_vopd_ignored_padding(kind):
+    student = torch.tensor([[[float("nan"), 0.0], [0.0, -10000.0]]], requires_grad=True)
+    weight = torch.eye(2, requires_grad=True)
+    loss, entropy, count = _chunked_vopd_loss(
+        student,
+        student.detach().flip(-1),
+        weight,
+        torch.eye(2),
+        torch.zeros(1, 2),
+        chunk_size=2,
+        completion_ids=torch.tensor([[-100, 1]]),
+        f_divergence_type=kind,
+        num_items_in_batch=torch.tensor(0),
+    )
+    assert loss == entropy == count == 0
+    loss.backward()
+    assert student.grad.count_nonzero() == weight.grad.count_nonzero() == 0
+
+
+@pytest.mark.parametrize("kind,alpha", [("forward_kl", 1e-9), ("reverse_kl", 1 - 1e-9)])
+@pytest.mark.parametrize("top_k", [0, 2])
+def test_vopd_alpha_near_endpoints(kind, alpha, top_k):
+    student = torch.tensor([[[0.0, -1.0, -2.0]]], requires_grad=True)
+    args = (student, student.detach().flip(-1), torch.eye(3), torch.eye(3), torch.ones(1, 1), 1, torch.tensor([[2]]))
+    endpoint, _, _ = _chunked_vopd_loss(*args, vopd_top_k=top_k, f_divergence_type=kind)
+    loss, _, _ = _chunked_vopd_loss(
+        *args, vopd_top_k=top_k, f_divergence_type="alpha_divergence", f_alpha_divergence_coef=alpha
+    )
+    torch.testing.assert_close(loss, endpoint)
+    torch.testing.assert_close(torch.autograd.grad(loss, student)[0], torch.autograd.grad(endpoint, student)[0])
+
+
+@pytest.mark.parametrize("kind", ["forward_kl", "alpha_divergence"])
+def test_vopd_fp16_discarded_sequence_does_not_rescale_batch(kind):
+    student = torch.tensor([[[0.0, -1.0]], [[0.0, -200.0]]], dtype=torch.float16, requires_grad=True)
+    teacher = student.detach().flip(-1)
+    sampled = student.detach().float().log_softmax(-1)[..., 1] - torch.tensor([[2.0], [4.0]]).log()
+    loss, _, _ = _chunked_vopd_loss(
+        student,
+        teacher,
+        torch.eye(2),
+        torch.eye(2),
+        torch.ones(2, 1),
+        1,
+        torch.ones(2, 1, dtype=torch.long),
+        f_divergence_type=kind,
+        sampling_per_token_logps=sampled,
+    )
+    # The retained sequence has weight 2 and the normalizer is 2. The discarded outlier contributes nothing.
+    reference, _, _ = _chunked_vopd_loss(
+        student[:1].float(),
+        teacher[:1].float(),
+        torch.eye(2),
+        torch.eye(2),
+        torch.ones(1, 1),
+        1,
+        torch.tensor([[1]]),
+        f_divergence_type=kind,
+    )
+    torch.testing.assert_close(loss, reference)
+    torch.testing.assert_close(torch.autograd.grad(loss, student)[0], torch.autograd.grad(reference, student)[0])
 
 
 @pytest.mark.parametrize("ratios", [[1.0, 1.0, 1.0], [2.0, 4.0, 1.0]])
@@ -195,9 +314,9 @@ def test_vopd_train_vllm(tmp_path):
     assert torch.isfinite(torch.tensor(trainer.state.log_history[-1]["train_loss"]))
 
 
-@pytest.mark.parametrize("top_k", [0, 3])
+@pytest.mark.parametrize("top_k,kind", [(0, "reverse_kl"), (3, "reverse_kl"), (3, "alpha_divergence")])
 @pytest.mark.parametrize("gradient_accumulation_steps", [1, 2])
-def test_vopd_real_trainer_step(tmp_path, top_k, gradient_accumulation_steps):
+def test_vopd_real_trainer_step(tmp_path, top_k, kind, gradient_accumulation_steps):
     torch.manual_seed(5)
     model_id = "trl-internal-testing/tiny-Qwen3ForCausalLM"
     student = AutoModelForCausalLM.from_pretrained(model_id)
@@ -213,6 +332,8 @@ def test_vopd_real_trainer_step(tmp_path, top_k, gradient_accumulation_steps):
         bf16=False,
         report_to="none",
         vopd_top_k=top_k,
+        f_divergence_type=kind,
+        f_alpha_divergence_coef=0.3,
         max_steps=1,
         per_device_train_batch_size=2,
         gradient_accumulation_steps=gradient_accumulation_steps,
@@ -246,11 +367,15 @@ def test_vopd_real_trainer_step(tmp_path, top_k, gradient_accumulation_steps):
         if top_k:
             support = p.topk(top_k, -1).indices
             sp, tq = p.gather(-1, support).log_softmax(-1), q.gather(-1, support).log_softmax(-1)
-        kl = (sp.exp() * (sp - tq)).sum(-1)
+        if kind == "alpha_divergence":
+            baseline = -(sp.exp() ** 0.3 * tq.exp() ** 0.7).sum(-1) / 0.7
+        else:
+            baseline = (sp.exp() * (sp - tq)).sum(-1)
     p_action = p.gather(-1, inputs["completion_ids"].unsqueeze(-1)).squeeze(-1)
     q_action = q.gather(-1, inputs["completion_ids"].unsqueeze(-1)).squeeze(-1)
     mask = inputs["completion_mask"] * inputs["tool_mask"]
-    reference = ((p_action - q_action - kl).detach() * p_action * mask).sum() / mask.sum()
+    derivative = -(0.7 * (q_action - p_action)).exp() / 0.7 if kind == "alpha_divergence" else p_action - q_action
+    reference = ((derivative - baseline).detach() * p_action * mask).sum() / mask.sum()
     torch.testing.assert_close(loss, reference, atol=1e-6, rtol=1e-4)
     sampling_logps = p_action.detach() - torch.tensor(2.0).log() / mask.sum(-1, keepdim=True)
     corrected_loss = trainer.compute_loss(student, {**inputs, "sampling_per_token_logps": sampling_logps})
@@ -267,7 +392,12 @@ def test_vopd_real_trainer_step(tmp_path, top_k, gradient_accumulation_steps):
     torch.testing.assert_close(restored.get_output_embeddings().weight, student.get_output_embeddings().weight)
 
 
-@pytest.mark.parametrize("override", [{"temperature": 0}, {"vopd_top_k": -1}])
+@pytest.mark.parametrize(
+    "override",
+    [{"temperature": value} for value in (0, float("inf"), float("nan"))]
+    + [{"vopd_top_k": -1}, {"vopd_top_k": 1.5}, {"f_divergence_type": "unknown"}]
+    + [{"f_divergence_type": "alpha_divergence", "f_alpha_divergence_coef": a} for a in (-0.1, 1.1, float("nan"))],
+)
 def test_vopd_rejects_invalid_config(tmp_path, override):
     with pytest.raises(ValueError):
         VOPDConfig(output_dir=str(tmp_path), use_cpu=True, bf16=False, **override)

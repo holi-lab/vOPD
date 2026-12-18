@@ -122,8 +122,14 @@ def _chunk(
     temperature,
     valid,
     completion_ids,
-    vopd_top_k=0,
+    vopd_top_k,
+    f_divergence_type,
+    alpha,
 ):
+    # A partial chunk still projects padding. Keep nonfinite padding out of the LM head's weight gradient.
+    h_s = h_s.masked_fill(~valid[:, None], 0)
+    h_t = h_t.masked_fill(~valid[:, None], 0)
+    completion_ids = completion_ids.masked_fill(~valid, 0)
     # Project both hidden states to vocab logits inside the checkpointed body so only `(chunk, H)` is retained across
     # the backward, never `(chunk, V)`. ZeRO-3 shards the `lm_head`, so gather it tightly around each projection.
     # `logit_scale` (Cohere) / `final_logit_softcapping` (Gemma) are applied per model to match its full forward.
@@ -131,7 +137,9 @@ def _chunk(
         # Project in the compute dtype and upcast only for the softmax, like `"nll"` and
         # `transformers`' own `ForCausalLMLoss` do. Matching the weight to the hidden-states dtype keeps the
         # matmul in that dtype, which is what `lm_head`'s own forward computes in.
-        student_logits = (h_s @ w_s.to(h_s.dtype).t()).float()
+        student_logits = h_s @ w_s.to(h_s.dtype).t()
+        projection_dtype = student_logits.dtype
+        student_logits = student_logits.float()
         if b_s is not None:
             student_logits = student_logits + b_s.float()
     if s_scale != 1.0:
@@ -165,13 +173,46 @@ def _chunk(
             baseline_student = student_logits.gather(-1, support)
             baseline_teacher = teacher_logits.gather(-1, support)
         log_p = F.log_softmax(baseline_student, dim=-1)
-        log_q = F.log_softmax(baseline_teacher, dim=-1)
-        baseline = (log_p.exp() * (log_p - log_q)).sum(-1)
-        advantage = teacher_sample_logps - student_sample_logps + baseline
+        if f_divergence_type != "forward_kl":
+            log_q = F.log_softmax(baseline_teacher, dim=-1)
+        # For D_f = sum q f(p/q), center the sampled derivative f'(p/q) by its expectation under p.
+        # Additive constants cancel, including when both baseline distributions are renormalized on top-k.
+        log_ratio = teacher_sample_logps - student_sample_logps
+        if f_divergence_type == "reverse_kl":
+            baseline = (log_p.exp() * (log_p - log_q)).sum(-1)
+            advantage = log_ratio + baseline
+        elif f_divergence_type == "js_divergence":
+            reward = 0.5 * (F.softplus(log_ratio) - math.log(2))
+            baseline = 0.5 * (log_p.exp() * (F.softplus(log_q - log_p) - math.log(2))).sum(-1)
+            advantage = reward - baseline
+        elif f_divergence_type in ("forward_kl", "alpha_divergence"):
+            beta = 1.0 if f_divergence_type == "forward_kl" else 1 - alpha
+            # Leave headroom for summing losses and squaring gradients in float32. Bound the reward after
+            # division by beta, including near the reverse-KL limit.
+            reward = torch.expm1((beta * log_ratio).clamp_max(math.log1p(beta * 1e12))) / beta
+            if f_divergence_type == "forward_kl":
+                # E_p[q/p - 1] = 0 on any normalized support.
+                advantage = reward
+            else:
+                # p * expm1(delta) = p^alpha q^beta - p. Factor out the larger term for a nonpositive
+                # exponent and use expm1 to retain precision near alpha=1.
+                delta = beta * (log_q - log_p)
+                larger = torch.maximum(log_p, alpha * log_p + beta * log_q).exp()
+                baseline = (larger * delta.sign() * -torch.expm1(-delta.abs())).sum(-1) / beta
+                advantage = reward - baseline
+        else:
+            raise ValueError(f"Unknown f_divergence_type: {f_divergence_type}")
+        advantage = advantage.masked_fill(~valid, 0)
+        grad_bound = None
+        if projection_dtype == torch.float16:
+            # Each log-softmax derivative has magnitude <= 1. Bound each token's contribution to the
+            # projection and LM head weight gradients, including the largest hidden activation.
+            grad_bound = advantage.abs() * h_s.abs().amax(-1).float().clamp_min(1) * (abs(s_scale) / temperature)
         # Entropy is a metric, not part of the vOPD gradient.
         full_log_p = log_p if vopd_top_k == 0 else F.log_softmax(student_logits, dim=-1)
         entropy = -(full_log_p.exp() * full_log_p).sum(-1)
-    return -(advantage * student_sample_logps * valid), (entropy * valid).sum(), student_sample_logps.detach()
+    loss = -(advantage * student_sample_logps)
+    return loss, entropy.masked_fill(~valid, 0).sum(), student_sample_logps.detach(), grad_bound
 
 
 def _chunked_vopd_loss(
@@ -192,6 +233,8 @@ def _chunked_vopd_loss(
     temperature: float = 1.0,
     vopd_top_k: int = 0,
     sampling_per_token_logps: torch.Tensor | None = None,
+    f_divergence_type: str = "reverse_kl",
+    f_alpha_divergence_coef: float = 0.5,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Memory-efficient vOPD over student/teacher hidden states and their `lm_head` weights.
@@ -240,6 +283,10 @@ def _chunked_vopd_loss(
         sampling_per_token_logps (`torch.Tensor`, *optional*):
             vLLM sampled-token log probabilities of shape `(B, K)`. When provided for vOPD, apply sequence-level
             importance sampling and mask ratios above `3.0`.
+        f_divergence_type (`str`, *optional*, defaults to `"reverse_kl"`):
+            Divergence used for the sampled reward and its baseline.
+        f_alpha_divergence_coef (`float`, *optional*, defaults to `0.5`):
+            Student exponent for alpha divergence.
 
     Returns:
         `tuple[torch.Tensor, torch.Tensor, torch.Tensor]`: scalar loss, sum of per-token student entropy (in nats), and
@@ -268,6 +315,15 @@ def _chunked_vopd_loss(
     valid = completion_mask.reshape(-1) != 0
     n_valid_tensor = valid.sum()
 
+    if f_divergence_type == "alpha_divergence":
+        if f_alpha_divergence_coef == 0:
+            f_divergence_type = "forward_kl"
+        elif f_alpha_divergence_coef == 1:
+            f_divergence_type = "reverse_kl"
+    if f_divergence_type == "forward_kl":
+        # The analytic baseline needs neither top-k selection nor a teacher distribution over its support.
+        vopd_top_k = 0
+
     entropy_sum = h_s.new_zeros((), dtype=torch.float32)
 
     # Pack valid positions to the front so masked ones form whole trailing chunks. `argsort` on the boolean mask is a
@@ -285,8 +341,9 @@ def _chunked_vopd_loss(
 
     losses = []
     sample_logps = []
+    grad_bounds = []
     for start in range(0, n_padded, chunk_size):
-        chunk_loss, chunk_entropy, chunk_sample_logps = torch.utils.checkpoint.checkpoint(
+        chunk_loss, chunk_entropy, chunk_sample_logps, chunk_grad_bound = torch.utils.checkpoint.checkpoint(
             _chunk,
             h_s[start : start + chunk_size],
             student_lm_head_weight,
@@ -299,14 +356,18 @@ def _chunked_vopd_loss(
             teacher_logit_scale,
             teacher_final_logit_softcapping,
             temperature,
-            valid[start : start + chunk_size].float(),
+            valid[start : start + chunk_size],
             completion_ids[start : start + chunk_size],
             vopd_top_k,
+            f_divergence_type,
+            f_alpha_divergence_coef,
             use_reentrant=False,
         )
         losses.append(chunk_loss)
         if sampling_per_token_logps is not None:
             sample_logps.append(chunk_sample_logps)
+        if chunk_grad_bound is not None:
+            grad_bounds.append(chunk_grad_bound)
         entropy_sum = entropy_sum + chunk_entropy
 
     per_token_loss = torch.cat(losses)
@@ -331,11 +392,19 @@ def _chunked_vopd_loss(
 
     if num_items_in_batch is None:
         # Clamped for the same reason: a fully-masked rank reduces to a finite zero rather than `0 / 0`.
-        loss = loss / n_valid_tensor.clamp(min=1)
+        normalizer = n_valid_tensor.clamp(min=1)
     else:
-        if isinstance(num_items_in_batch, torch.Tensor):
-            num_items_in_batch = num_items_in_batch.to(loss.device)
-        loss = loss / num_items_in_batch
+        normalizer = torch.as_tensor(num_items_in_batch, device=loss.device)
+        # The DDP-adjusted count can be fractional, so only replace a zero count.
+        normalizer = normalizer.masked_fill(normalizer == 0, 1)
+    if grad_bounds:
+        # Scale the entire local loss only when needed, preserving relative token weights across chunks.
+        # Leave headroom for fp16 rounding and accumulation.
+        grad_bound = torch.cat(grad_bounds)
+        if sampling_per_token_logps is not None:
+            grad_bound = grad_bound * importance_sampling_ratio[sequence_ids]
+        normalizer = torch.maximum(normalizer, grad_bound.sum() / (torch.finfo(torch.float16).max / 2))
+    loss = loss / normalizer
     return loss, entropy_sum, n_valid_tensor
 
 
@@ -345,7 +414,7 @@ class VOPDTrainer(_BaseTrainer):
 
     Implements [KL for a KL: On-Policy Distillation with Control Variate
     Baseline](https://huggingface.co/papers/2605.07865). The student generates completions on-policy and learns from
-    sampled-token teacher/student log probability differences centered by a detached reverse-KL baseline. The baseline
+    sampled-token gradients of the selected f-divergence (reverse KL by default). The detached baseline
     uses the full vocabulary or a renormalized student top-k support, while sampled-token log probabilities always use
     the full distribution. Requires a local teacher with the same tokenizer and vocabulary as the student.
 
@@ -2104,6 +2173,8 @@ class VOPDTrainer(_BaseTrainer):
             temperature=self.temperature,
             completion_ids=inputs["completion_ids"].to(loss_mask.device),
             vopd_top_k=self.args.vopd_top_k,
+            f_divergence_type=self.args.f_divergence_type,
+            f_alpha_divergence_coef=self.args.f_alpha_divergence_coef,
             sampling_per_token_logps=inputs.get("sampling_per_token_logps"),
         )
         # Return the raw entropy sum and valid-token count for `compute_loss` to aggregate and log after the forward

@@ -36,19 +36,42 @@ The dataset must contain a `prompt` column with plain text or conversational mes
 
 ## Loss and baseline
 
-For student distribution `p`, teacher distribution `q`, and sampled completion token `y`, vOPD minimizes:
+For student distribution `p`, teacher distribution `q`, and sampled completion token `y`, the default reverse-KL objective uses this loss:
 
 ```text
 -stop_gradient(log q(y) - log p(y) + KL(p || q)) * log p(y)
 ```
 
-`vopd_top_k=0` computes the baseline over the full vocabulary. A positive value selects the student's top-k tokens and renormalizes both distributions on that support for the baseline only. The sampled-token log probabilities always use the full distribution, including when the sampled token is outside the top-k support. This implementation uses `0` to select the full-vocabulary baseline, rather than to disable the baseline.
+Set `f_divergence_type` in [`experimental.vopd.VOPDConfig`] to select another objective.
 
-The baseline and reward are detached; gradients flow through the student's sampled-token log probability only. Completion padding and tool outputs are excluded using the completion and tool masks. Hidden states are projected through the language-model heads in checkpointed chunks to avoid retaining full batch-by-sequence-by-vocabulary logits.
+```python
+args = VOPDConfig(output_dir="vopd-alpha", f_divergence_type="alpha_divergence", f_alpha_divergence_coef=0.3)
+```
+
+For a divergence `sum q f(p/q)`, let `g = f'(p/q)`. The loss is `stop_gradient(g(y) - E_p[g]) * log p(y)`. The table omits additive constants in `g` because centering cancels them.
+
+| `f_divergence_type` | Objective | `g` |
+|---|---|---|
+| `reverse_kl` (default) | KL(p ‖ q) | `log(p/q)` |
+| `forward_kl` | KL(q ‖ p) | `-q/p` |
+| `js_divergence` | Equal-weight Jensen–Shannon divergence | `0.5 * log(2p/(p+q))` |
+| `alpha_divergence` | `(1 - sum p^α q^(1-α)) / (α(1-α))` | `(1 - (q/p)^(1-α)) / (1-α)` |
+
+`f_alpha_divergence_coef` sets α in [0, 1] and defaults to 0.5. At 0 and 1 the trainer uses forward KL and reverse KL respectively.
+
+`vopd_top_k=0` computes the baseline over the full vocabulary. A positive value selects the student's top-k tokens and renormalizes both distributions on that support for the baseline only. The sampled-token log probabilities always use the full distribution, including when the sampled token is outside the top-k support. For forward KL the baseline is always `-1` because `E_p[q/p] = 1`.
+
+The trainer detaches the baseline and reward so gradients flow only through the student's sampled-token log probability. Completion and tool masks exclude padding and tool outputs. The trainer projects hidden states through the language-model heads in checkpointed chunks to avoid retaining full batch-by-sequence-by-vocabulary logits.
+
+### Numerical stability
+
+Forward KL and alpha divergence can give large weights to tokens the student rarely samples. The trainer caps the sampled reward `((q/p)^β - 1) / β` at `1e12`, where β is 1 for forward KL or 1 − α for interior alpha values. This leaves room for float32 loss sums and squared gradient norms. The baseline uses the uncapped distribution. The cap can bias gradients for extreme ratios.
+
+When the student's output projection runs in FP16, the trainer estimates an upper bound on its weight gradients after masking, importance weighting, and normalization. If the bound exceeds half the FP16 maximum, the trainer scales down the local microbatch loss. This preserves relative token weights within that microbatch but can change its contribution to the optimizer step. It does not account for external loss scaling or overflow elsewhere in the model.
 
 ## Sampling requirements
 
-Use a positive `temperature`. Generation uses the full student distribution without sampling filters or repetition penalties. `vopd_top_k` controls only the baseline support.
+Use a finite, positive `temperature`. Generation uses the full student distribution without sampling filters or repetition penalties. `vopd_top_k` controls only the baseline support.
 
 Student dropout, including LoRA dropout, is always disabled to keep the policy used for loss computation consistent with generation.
 
@@ -58,7 +81,7 @@ Student generation can use Transformers or vLLM through `use_vllm`; teacher scor
 
 ## Implementation source
 
-The loss is ported from [`Riasok/vOPD_test`, branch `trl-vopd`, commit `c99a435`](https://github.com/Riasok/vOPD_test/tree/c99a435). The trainer is self-contained and follows the current TRL distillation trainer's generation, model preparation, and logging code.
+The default reverse-KL loss is ported from [`Riasok/vOPD_test`, branch `trl-vopd`, commit `c99a435`](https://github.com/Riasok/vOPD_test/tree/c99a435). The other f-divergences extend that estimator. The trainer is self-contained and follows the current TRL distillation trainer's generation, model preparation, and logging code.
 
 ## VOPDTrainer
 
